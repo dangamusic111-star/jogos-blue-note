@@ -393,6 +393,15 @@
   </div>
 
   <section id="menuScreen" class="menu-screen">
+    <style>
+      .mode-toggle{ display:inline-flex; flex-wrap:wrap; gap:4px; padding:4px; margin-bottom:20px; background:#fff; border:1px solid var(--line); border-radius:12px; }
+      .mode-toggle button{ padding:10px 18px; border:0; border-radius:9px; background:transparent; font-family:'Work Sans', sans-serif; font-weight:700; font-size:14px; color:var(--walnut); cursor:pointer; }
+      .mode-toggle button.active{ background:var(--brass); color:#fff; }
+    </style>
+    <div class="mode-toggle" id="secaoToggle" role="group" aria-label="Seção">
+      <button type="button" data-secao="normal">Intervalos</button>
+      <button type="button" data-secao="cromatica">Cromática (com # e b)</button>
+    </div>
     <div class="phase-grid" id="phaseGrid"></div>
   </section>
 
@@ -488,17 +497,34 @@
     { id:1,  title:"Fase 1 — Só segundas", numbers:[2], natOnly:true,  desc:"Segunda menor ou maior, só com notas naturais. Repare no Mi–Fá e no Si–Dó." },
     { id:2,  title:"Fase 2 — Só terças", numbers:[3], natOnly:true,  desc:"Terça menor ou maior, só com notas naturais." },
     { id:3,  title:"Fase 3 — Segundas e terças", numbers:[2,3], natOnly:true,  desc:"Os dois juntos: segundas e terças, menores e maiores." },
-    { id:4,  title:"Fase 4 — Só quartas", numbers:[4], natOnly:false, desc:"Quarta justa ou aumentada, agora também com sustenidos e bemóis." },
-    { id:5,  title:"Fase 5 — Segundas, terças e quartas", numbers:[2,3,4], natOnly:false, desc:"Segundas, terças e quartas misturadas." },
-    { id:6,  title:"Fase 6 — Só quintas", numbers:[5], natOnly:false, desc:"Quinta diminuta, justa ou aumentada." },
-    { id:7,  title:"Fase 7 — De segunda a quinta", numbers:[2,3,4,5], natOnly:false, desc:"Segundas, terças, quartas e quintas misturadas." },
-    { id:8,  title:"Fase 8 — Só sextas", numbers:[6], natOnly:false, desc:"Sexta menor ou maior." },
-    { id:9,  title:"Fase 9 — De segunda a sexta", numbers:[2,3,4,5,6], natOnly:false, desc:"Segundas, terças, quartas, quintas e sextas misturadas." },
-    { id:10, title:"Fase 10 — Só sétimas", numbers:[7], natOnly:false, desc:"Sétima menor ou maior." },
-    { id:11, title:"Fase 11 — Sextas e sétimas", numbers:[6,7], natOnly:false, desc:"Sextas e sétimas misturadas." },
-    { id:12, title:"Fase 12 — Todos os intervalos", numbers:[2,3,4,5,6,7,8], natOnly:false, desc:"De segunda a oitava, todas as qualidades." },
+    { id:4,  title:"Fase 4 — Só quartas", numbers:[4], natOnly:true, desc:"Quarta justa ou aumentada, só com notas naturais. Repare no Fá–Si, a única aumentada." },
+    { id:5,  title:"Fase 5 — Segundas, terças e quartas", numbers:[2,3,4], natOnly:true, desc:"Segundas, terças e quartas misturadas." },
+    { id:6,  title:"Fase 6 — Só quintas", numbers:[5], natOnly:true, desc:"Quinta justa ou diminuta, só com notas naturais. Repare no Si–Fá, a única diminuta." },
+    { id:7,  title:"Fase 7 — De segunda a quinta", numbers:[2,3,4,5], natOnly:true, desc:"Segundas, terças, quartas e quintas misturadas." },
+    { id:8,  title:"Fase 8 — Só sextas", numbers:[6], natOnly:true, desc:"Sexta menor ou maior." },
+    { id:9,  title:"Fase 9 — De segunda a sexta", numbers:[2,3,4,5,6], natOnly:true, desc:"Segundas, terças, quartas, quintas e sextas misturadas." },
+    { id:10, title:"Fase 10 — Só sétimas", numbers:[7], natOnly:true, desc:"Sétima menor ou maior." },
+    { id:11, title:"Fase 11 — Sextas e sétimas", numbers:[6,7], natOnly:true, desc:"Sextas e sétimas misturadas." },
+    { id:12, title:"Fase 12 — De segunda a sétima", numbers:[2,3,4,5,6,7], natOnly:true, desc:"Segundas, terças, quartas, quintas, sextas e sétimas misturadas." },
+    { id:13, title:"Fase 13 — Todos os intervalos", numbers:[2,3,4,5,6,7,8], natOnly:true, desc:"De segunda a oitava, todas as qualidades." },
   ];
   PHASES.forEach(p => { p.combos = buildCombos(p.numbers, p.natOnly); });
+
+  // seção CROMÁTICA: as mesmas 13 fases, mas com sustenidos e bemóis desde a primeira
+  // (toda pergunta tem pelo menos uma das duas notas com # ou b)
+  const NOMES_NUM = { 2:'segundas', 3:'terças', 4:'quartas', 5:'quintas', 6:'sextas', 7:'sétimas', 8:'oitavas' };
+  PHASES.forEach(p => {
+    p.chromCombos = buildCombos(p.numbers, false).filter(c => c.root.acc !== 0 || c.target.acc !== 0);
+    const nomes = p.numbers.map(n => NOMES_NUM[n]);
+    const lista = nomes.length > 1 ? nomes.slice(0, -1).join(', ') + ' e ' + nomes[nomes.length - 1] : nomes[0];
+    p.chromDesc = lista.charAt(0).toUpperCase() + lista.slice(1) + ' na escala cromática: sempre com sustenidos ou bemóis.';
+  });
+
+  const SECAO_KEY = "jogoIntervalos_secao";
+  let secao = 'normal';
+  try{ if(localStorage.getItem(SECAO_KEY) === 'cromatica') secao = 'cromatica'; }catch(e){}
+  // recordes separados por seção: normal = 1, 2, ...; cromática = "c1", "c2", ...
+  const recKey = id => secao === 'cromatica' ? 'c' + id : id;
 
   function tonsLabel(semitones){
     const whole = Math.floor(semitones / 2);
@@ -518,15 +544,17 @@
 
   // sorteio de verdade: cada pergunta é sorteada na hora. (Uma "sacola" que esgota todas as opções antes de repetir
   // vira A-B-A-B quando só há duas opções, e o aluno acerta pelo padrão, não de ouvido.)
-  // Repetir a mesma resposta é normal e permitido. As únicas travas são de segurança: no máximo 4 iguais seguidas
-  // e, nas últimas 12, nenhuma opção passa de 9. (Uma trava de "no máximo 2 seguidas" cria outro padrão: AA BB AA BB.)
+  // Repetir a mesma resposta é permitido, mas no máximo 2 vezes seguidas (pedido do professor: 3 iguais em fila não é legal).
+  // E, nas últimas 12, nenhuma opção passa de 9. Fora isso é sorteio puro.
   function createKeyPicker(keys){
     const hist = [];
     return {
       next(){
         let pool = keys.slice();
         const n = hist.length;
-        if(pool.length > 1 && n >= 4 && hist[n - 1] === hist[n - 2] && hist[n - 2] === hist[n - 3] && hist[n - 3] === hist[n - 4]) pool = pool.filter(k => k !== hist[n - 1]);
+        // com só 2 opções a repetição é permitida (até 3 seguidas); com mais opções, no máximo 2 seguidas
+        const maxRun = keys.length === 2 ? 3 : 2;
+        if(pool.length > 1 && n >= maxRun && hist.slice(-maxRun).every(x => x === hist[n - 1])) pool = pool.filter(k => k !== hist[n - 1]);
         if(hist.length >= 12){
           const recent = hist.slice(-12);
           const crowded = pool.filter(k => recent.filter(x => x === k).length >= 9);
@@ -572,6 +600,24 @@
         if(!m){ moved[k] = bestStreaks[k]; return; }
         const id = Number(m[2]);
         moved[m[1] + (id >= 9 ? id + 1 : id)] = bestStreaks[k];
+      });
+      bestStreaks = moved;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(moved));
+      localStorage.setItem(flag, '1');
+    }catch(e){}
+  })();
+
+  // migração única: entrou a fase 12 (2ª a 7ª), então o recorde de "Todos os intervalos" passa da fase 12 para a 13 (normal e cromática)
+  (function migrarRecordes12(){
+    try{
+      const flag = STORAGE_KEY + '_fase12';
+      if(localStorage.getItem(flag)) return;
+      const moved = {};
+      Object.keys(bestStreaks).forEach(k=>{
+        const m = /^([a-z]?)(d+)$/.exec(k);
+        if(!m){ moved[k] = bestStreaks[k]; return; }
+        const id = Number(m[2]);
+        moved[m[1] + (id >= 12 ? id + 1 : id)] = bestStreaks[k];
       });
       bestStreaks = moved;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(moved));
@@ -642,15 +688,23 @@
     playTone(196, 0.2, 0.05, 0.05);
   }
 
+  const secaoToggle = document.getElementById('secaoToggle');
+  secaoToggle.querySelectorAll('button').forEach(b => b.addEventListener('click', ()=>{
+    secao = b.dataset.secao;
+    try{ localStorage.setItem(SECAO_KEY, secao); }catch(e){}
+    renderMenu();
+  }));
+
   function renderMenu(){
     phaseGrid.innerHTML = '';
+    secaoToggle.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.secao === secao));
     PHASES.forEach(p=>{
       const card = document.createElement('div');
       card.className = 'phase-card';
-      const record = bestStreaks[p.id] || 0;
+      const record = bestStreaks[recKey(p.id)] || 0;
       card.innerHTML = `
         <h3>${p.title}</h3>
-        <p>${p.desc}</p>
+        <p>${secao === 'cromatica' ? p.chromDesc : p.desc}</p>
         <div class="record">Recorde: ${record} acerto${record === 1 ? '' : 's'} seguido${record === 1 ? '' : 's'}</div>
         <button type="button">Começar</button>
       `;
@@ -683,7 +737,7 @@
 
   function startPhase(phaseId){
     currentPhase = phaseId;
-    picker = createPicker(currentPhaseObj().combos);
+    picker = createPicker(secao === 'cromatica' ? currentPhaseObj().chromCombos : currentPhaseObj().combos);
     currentStreak = 0;
     questionIndex = 1;
     mistakesInPhase = 0;
@@ -710,10 +764,10 @@
   });
 
   function updateTopbar(){
-    faseLabel.textContent = currentPhase;
+    faseLabel.textContent = currentPhase + (secao === 'cromatica' ? ' crom.' : '');
     questionIndexLabel.textContent = questionIndex;
     streakLabel.textContent = currentStreak;
-    bestLabel.textContent = bestStreaks[currentPhase] || 0;
+    bestLabel.textContent = bestStreaks[recKey(currentPhase)] || 0;
   }
 
   // escala cromática a partir da primeira nota, grafada com sustenidos ou bemóis conforme as notas da pergunta
@@ -772,8 +826,8 @@
       btn.classList.add('correct');
       currentStreak++;
       bestStreakThisRun = Math.max(bestStreakThisRun, currentStreak);
-      if(currentStreak > (bestStreaks[currentPhase] || 0)){
-        bestStreaks[currentPhase] = currentStreak;
+      if(currentStreak > (bestStreaks[recKey(currentPhase)] || 0)){
+        bestStreaks[recKey(currentPhase)] = currentStreak;
         localStorage.setItem(STORAGE_KEY, JSON.stringify(bestStreaks));
       }
       playCorrectSound();

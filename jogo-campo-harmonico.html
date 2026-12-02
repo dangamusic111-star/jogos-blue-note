@@ -543,6 +543,39 @@
   .seq-slot.chord .slot-nome{ font-size:10px; }
   .seq-slot.chord.compact .slot-cifra{ font-size:11px; }
   .seq-slot.chord.compact .slot-nome{ font-size:8.5px; }
+  .step-badge{
+    position:absolute;
+    z-index:2;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    width:24px;
+    height:20px;
+    border-radius:10px;
+    font-family:'Work Sans', sans-serif;
+    font-weight:700;
+    font-size:10.5px;
+    pointer-events:none;
+    transform:translate(-50%,-50%);
+    border:1.5px solid var(--brass);
+  }
+  .step-badge.t, .lg-badge.t{ background:var(--brass); color:#fff; }
+  .step-badge.st, .lg-badge.st{ background:#fff; color:var(--brass); }
+  .step-badge.tm, .lg-badge.tm{ background:var(--walnut); border-color:var(--walnut); color:#fff; }
+  .step-badge.compact{ width:22px; height:17px; font-size:9px; }
+  .legend{ margin:10px 0 0; font-size:13px; color:var(--walnut-soft); text-align:center; }
+  .lg-badge{
+    display:inline-block;
+    min-width:24px;
+    padding:1px 6px;
+    border-radius:9px;
+    border:1.5px solid var(--brass);
+    font-weight:700;
+    font-size:10.5px;
+    text-align:center;
+    margin-right:3px;
+  }
+  .seq-slot.octave{ opacity:.6; }
   .slot-grau{
     display:flex;
     justify-content:center;
@@ -603,6 +636,7 @@
       <div class="sequence-slots-wrap">
         <div class="sequence-slots" id="sequenceSlots"></div>
       </div>
+      <p class="legend" id="legendLabel"></p>
     </div>
 
     <div class="undo-row">
@@ -826,6 +860,7 @@
   const questionPrefix = document.getElementById('questionPrefix');
   const subtextLabel = document.getElementById('subtextLabel');
   const sequenceSlots = document.getElementById('sequenceSlots');
+  const legendLabel = document.getElementById('legendLabel');
   const optionsGrid = document.getElementById('optionsGrid');
   const undoBtn = document.getElementById('undoBtn');
   const conferArea = document.getElementById('conferArea');
@@ -995,17 +1030,21 @@
   }
 
   // escada subindo da esquerda para a direita; abaixo de cada degrau, o grau da escala (I a VII)
+  // e, entre um degrau e outro, a distância: tom (T), semitom (ST) ou tom e meio (1½, na menor harmônica)
+  const STEP_KINDS = { 1:['st','ST','semitom'], 2:['t','T','tom'], 3:['tm','1½','tom e meio'] };
+  // o VIII grau é a tônica de novo, uma oitava acima: só aparece para mostrar o último tom/semitom da escala
+  // (não é para montar: fica fora de slotEls)
   function renderSlots(){
     sequenceSlots.innerHTML = '';
     slotEls = [];
-    const n = 7;
+    const n = 8;
     const isMobile = window.innerWidth <= 700;
     const isChord = mode === 'acordes';
     // no celular a escada ocupa exatamente a largura disponível (nos acordes, as caixas se sobrepõem um pouco)
     const avail = Math.min((sequenceSlots.parentElement.clientWidth || window.innerWidth - 40) - 6, 520);
-    const slotW = isMobile ? (isChord ? Math.floor(avail / n) + 4 : Math.min(58, Math.floor(avail / n) + 5)) : (isChord ? 80 : 58);
+    const slotW = isMobile ? (isChord ? Math.floor(avail / n) + 5 : Math.min(58, Math.floor(avail / n) + 5)) : (isChord ? 80 : 58);   // no computador, o espaço entre os degraus é maior que a etiqueta
     const slotH = isMobile ? 72 : 70;
-    const stepX = isMobile ? (avail - slotW) / (n - 1) : slotW + 10;
+    const stepX = isMobile ? (avail - slotW) / (n - 1) : slotW + 32;
     const stepY = isMobile ? (isChord ? 33 : 29) : 22;
     const labelH = 20;
 
@@ -1027,17 +1066,50 @@
         slot.classList.add('given');
         slot.innerHTML = noteChipHTML(currentRound.scale.notes[0]);
       }
+      if(i === 7){
+        // oitavo degrau: só de referência
+        slot.classList.add('octave');
+        if(!isChord){
+          slot.classList.add('given');
+          slot.innerHTML = noteChipHTML(currentRound.scale.notes[0]);
+        }
+      }
       sequenceSlots.appendChild(slot);
-      slotEls.push(slot);
+      if(i < 7) slotEls.push(slot);
 
       const label = document.createElement('div');
       label.className = 'slot-grau';
-      label.textContent = isChord && !isMobile ? `${GRAUS[i]} · ${currentRound.scale.notes[i].nome}` : GRAUS[i];   // no celular a cifra já mostra a nota
+      const grau = i === 7 ? 'VIII' : GRAUS[i];
+      label.textContent = isChord && !isMobile ? `${grau} · ${currentRound.scale.notes[i % 7].nome}` : grau;   // no celular a cifra já mostra a nota
       label.style.width = slotW + 'px';
       label.style.left = x + 'px';
       label.style.top = (y + slotH + 3) + 'px';
       sequenceSlots.appendChild(label);
     }
+
+    const notes = currentRound.scale.notes;
+    const used = new Set();
+    for(let i = 0; i < n - 1; i++){
+      const dist = (pitchClass(notes[(i + 1) % 7]) - pitchClass(notes[i]) + 12) % 12;
+      const [cls, text] = STEP_KINDS[dist];
+      used.add(dist);
+      const badge = document.createElement('div');
+      badge.className = 'step-badge ' + cls + (isMobile ? ' compact' : '');
+      badge.textContent = text;
+      const lowY = (n - 1 - i) * stepY;
+      if(isMobile){
+        // no vão livre em cima do degrau mais baixo do par (embaixo ficam os graus I a VII)
+        badge.style.left = (i * stepX + stepX / 2 + 2) + 'px';
+        badge.style.top = (lowY - 11) + 'px';
+      } else {
+        badge.style.left = (i * stepX + slotW + (stepX - slotW) / 2) + 'px';
+        badge.style.top = (lowY - stepY / 2 + slotH / 2) + 'px';
+      }
+      sequenceSlots.appendChild(badge);
+    }
+    legendLabel.innerHTML = [2, 1, 3].filter(d => used.has(d))
+      .map(d => `<span class="lg-badge ${STEP_KINDS[d][0]}">${STEP_KINDS[d][1]}</span> ${STEP_KINDS[d][2]}`)
+      .join(' &nbsp;&nbsp; ');
   }
 
   function createOptionBtn(note){

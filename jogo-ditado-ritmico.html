@@ -1005,8 +1005,8 @@
     osc.connect(gain).connect(ctx.destination);
     osc.start(start); osc.stop(start + durS + 0.03);
   }
-  const clickSound = (at, accent, soft) => tone('sine', accent ? 1800 : 1250, 0.035, (accent ? 0.16 : 0.1) * (soft ? 0.55 : 1), at);
-  const noteSound = (at) => tone('triangle', 330, 0.2, 0.34, at);
+  const clickSound = (at, accent, soft) => tone('sine', accent ? 1800 : 1250, 0.035, (accent ? 0.42 : 0.28) * (soft ? 0.55 : 1), at);
+  const noteSound = (at) => tone('triangle', 330, 0.2, 0.68, at);
 
   function currentPhaseObj(){ return PHASES.find(p => p.key === currentPhase); }
 
@@ -1128,10 +1128,16 @@
     for(let k = 0; k < countBeats + totalBeats; k++){
       at(k * beatMs, ()=>{
         const inCount = k < countBeats;
-        pulse.className = 'pulse ' + (inCount ? '' : 'model') + ' beat';
-        pulse.textContent = String((k % sig.beats) + 1);
-        timers.push(setTimeout(()=> pulse.classList.remove('beat'), 110));
-        if(!inCount) statusText.textContent = 'Escreva o que ouvir';
+        // só a contagem de preparação aparece (em número); quando o ditado começa, sem luzinha piscando: só o som
+        if(inCount){
+          pulse.className = 'pulse beat';
+          pulse.textContent = String((k % sig.beats) + 1);
+          timers.push(setTimeout(()=> pulse.classList.remove('beat'), 110));
+        } else {
+          pulse.className = 'pulse';
+          pulse.textContent = '';
+          statusText.textContent = 'Escreva o que ouvir';
+        }
       });
     }
     if(withScore){

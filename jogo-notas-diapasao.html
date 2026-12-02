@@ -697,23 +697,31 @@
 
   function buildRound(){
     const maxFret = currentPhaseObj().maxFret;
-    const positions = [];
-    const used = new Set();
-    while(positions.length < POSITIONS_PER_ROUND){
-      const string = Math.floor(Math.random() * 6);
-      const fret = 1 + Math.floor(Math.random() * maxFret); // exclui corda solta (traste 0)
-      const key = string + '-' + fret;
-      if(used.has(key)) continue;
-      used.add(key);
-      positions.push({ string, fret, noteIdx: noteAt(string, fret) });
-    }
+    let positions = [];
     // a numeração (1,2,3...) segue a ordem visual do braço — de baixo pra cima (corda mais
     // grave primeiro) e da esquerda pra direita dentro da mesma corda — mesmo as posições
-    // em si sendo sorteadas aleatoriamente
-    positions.sort((a, b)=>{
-      if(a.string !== b.string) return b.string - a.string;
-      return a.fret - b.fret;
-    });
+    // em si sendo sorteadas aleatoriamente. A mesma nota não pode aparecer mais de 2 vezes seguidas nessa ordem.
+    for(let attempt = 0; attempt < 200; attempt++){
+      positions = [];
+      const used = new Set();
+      while(positions.length < POSITIONS_PER_ROUND){
+        const string = Math.floor(Math.random() * 6);
+        const fret = 1 + Math.floor(Math.random() * maxFret); // exclui corda solta (traste 0)
+        const key = string + '-' + fret;
+        if(used.has(key)) continue;
+        used.add(key);
+        positions.push({ string, fret, noteIdx: noteAt(string, fret) });
+      }
+      positions.sort((a, b)=>{
+        if(a.string !== b.string) return b.string - a.string;
+        return a.fret - b.fret;
+      });
+      let ok = true;
+      for(let i = 2; i < positions.length; i++){
+        if(positions[i].noteIdx === positions[i - 1].noteIdx && positions[i].noteIdx === positions[i - 2].noteIdx) ok = false;
+      }
+      if(ok) break;
+    }
     const displayFrets = Math.max(maxFret, 5); // sempre mostra pelo menos as 5 casas iniciais
     return { positions, maxFret, displayFrets };
   }

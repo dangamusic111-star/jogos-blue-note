@@ -121,6 +121,14 @@
     cursor:pointer;
   }
   .dir-toggle button.active{ background:var(--brass); color:#fff; }
+  .phase-group{
+    grid-column:1 / -1;
+    margin:14px 0 -6px;
+    font-family:'Fraunces', serif;
+    font-size:19px;
+    color:var(--walnut);
+  }
+  .phase-group:first-child{ margin-top:0; }
   .phase-grid{
     display:grid;
     grid-template-columns:repeat(auto-fit,minmax(230px,1fr));
@@ -487,11 +495,12 @@
     <div class="divider"></div>
     <header>
       <h1>Jogo Percepção de Acordes</h1>
-      <p>Ouça um acorde (ou um arpejo) no piano e descubra a qualidade: maior, menor, diminuta, aumentada e as tétrades.</p>
+      <p>Ouça um acorde (ou um arpejo) no piano e descubra a qualidade: maior, menor, diminuta, aumentada e as tétrades. No nível Avançado entram o meio-diminuto, o m6, os aumentados, o add9 e as tensões.</p>
     </header>
   </div>
 
   <section id="menuScreen" class="menu-screen">
+    <div class="dir-toggle" id="levelToggle" hidden style="margin-right:10px"></div>
     <div class="dir-toggle" id="modeToggle" hidden></div>
     <div class="phase-grid" id="phaseGrid"></div>
   </section>
@@ -577,15 +586,17 @@
 
   // sorteio de verdade: cada pergunta é sorteada na hora. (Uma "sacola" que esgota todas as opções antes de repetir
   // vira A-B-A-B quando só há duas opções, e o aluno acerta pelo padrão, não de ouvido.)
-  // Repetir a mesma resposta é normal e permitido. As únicas travas são de segurança: no máximo 4 iguais seguidas
-  // e, nas últimas 12, nenhuma opção passa de 9. (Uma trava de "no máximo 2 seguidas" cria outro padrão: AA BB AA BB.)
+  // Repetir a mesma resposta é permitido, mas no máximo 2 vezes seguidas (pedido do professor: 3 iguais em fila não é legal).
+  // E, nas últimas 12, nenhuma opção passa de 9. Fora isso é sorteio puro.
   function createKeyPicker(keys){
     const hist = [];
     return {
       next(){
         let pool = keys.slice();
         const n = hist.length;
-        if(pool.length > 1 && n >= 4 && hist[n - 1] === hist[n - 2] && hist[n - 2] === hist[n - 3] && hist[n - 3] === hist[n - 4]) pool = pool.filter(k => k !== hist[n - 1]);
+        // com só 2 opções a repetição é permitida (até 3 seguidas); com mais opções, no máximo 2 seguidas
+        const maxRun = keys.length === 2 ? 3 : 2;
+        if(pool.length > 1 && n >= maxRun && hist.slice(-maxRun).every(x => x === hist[n - 1])) pool = pool.filter(k => k !== hist[n - 1]);
         if(hist.length >= 12){
           const recent = hist.slice(-12);
           const crowded = pool.filter(k => recent.filter(x => x === k).length >= 9);
@@ -598,7 +609,7 @@
     };
   }
 
-  const STORAGE_KEY = "jogoPercepcaoAcordes_recordes";
+  const STORAGE_KEY = "jogoPercepcaoAcordes_recordes_v2";   // v2: nova ordem das fases
   const MODES = [
     { id:'bloco',  label:'Acordes (notas juntas)' },
     { id:'arpejo', label:'Arpejos (uma nota por vez)' },
@@ -611,36 +622,103 @@
   const QUAL = {
     maior:  { label:'maior',                  semis:[0,4,7],    ls:[0,2,4],   suf:'',       hint:'3ª maior e 5ª justa.' },
     menor:  { label:'menor',                  semis:[0,3,7],    ls:[0,2,4],   suf:'m',      hint:'3ª menor e 5ª justa.' },
-    dim:    { label:'diminuta',               semis:[0,3,6],    ls:[0,2,4],   suf:'º',      hint:'3ª menor e 5ª diminuta.' },
+    dim:    { label:'diminuta (tríade)',      semis:[0,3,6],    ls:[0,2,4],   suf:'º',      hint:'3ª menor e 5ª diminuta.' },
     aum:    { label:'aumentada',              semis:[0,4,8],    ls:[0,2,4],   suf:'(#5)',   hint:'3ª maior e 5ª aumentada.' },
     '7M':   { label:'7M',                     semis:[0,4,7,11], ls:[0,2,4,6], suf:'7M',     hint:'tríade maior com 7ª maior.' },
     m7:     { label:'m7',                     semis:[0,3,7,10], ls:[0,2,4,6], suf:'m7',     hint:'tríade menor com 7ª menor.' },
-    '7':    { label:'7 (dominante)',          semis:[0,4,7,10], ls:[0,2,4,6], suf:'7',      hint:'tríade maior com 7ª menor.' },
+    '7':    { label:'com 7',                  semis:[0,4,7,10], ls:[0,2,4,6], suf:'7',      hint:'tríade maior com 7ª menor.' },
     m7b5:   { label:'m7(b5)',                 semis:[0,3,6,10], ls:[0,2,4,6], suf:'m7(b5)', hint:'tríade diminuta com 7ª menor (meio-diminuto).' },
-    dim7:   { label:'º (diminuta com 7ª)',    semis:[0,3,6,9],  ls:[0,2,4,6], suf:'º',      hint:'tríade diminuta com 7ª diminuta.' },
+    dim7:   { label:'diminuto (º)',           semis:[0,3,6,9],  ls:[0,2,4,6], suf:'º',      hint:'quatro notas a uma terça menor uma da outra (tríade diminuta com 7ª diminuta).' },
   };
-  const NOMES = { maior:'maior', menor:'menor', dim:'diminuto', aum:'aumentado', '7M':'7M', m7:'m7', '7':'7 (dominante)', m7b5:'m7(b5)', dim7:'diminuto com 7ª' };
+  // ---- nível AVANÇADO: sempre a mesma abertura (fundamental, 3ª, 5ª, 6ª/7ª) com a extensão ou a alteração na voz mais aguda ----
+  Object.assign(QUAL, {
+    m6:     { label:'m6',       semis:[0,3,7,9],        ls:[0,2,4,5],   suf:'m6',      hint:'tríade menor com 6ª maior (a 6ª fica um tom acima da 5ª). Tem as mesmas notas de um m7(b5) (Cm6 = Am7(b5)): o que muda é o baixo.' },
+    '7#5':  { label:'7(#5)',    semis:[0,4,8,10],       ls:[0,2,4,6],   suf:'7(#5)',   hint:'acorde com 7 e a 5ª aumentada (soa quase igual ao 7(b13): as duas respostas valem).' },
+    add9:   { label:'add9',     semis:[0,4,7,14],       ls:[0,2,4,1],   suf:'(add9)',  hint:'tríade maior com a 9ª, sem a 7ª.' },
+    madd9:  { label:'m(add9)',  semis:[0,3,7,14],       ls:[0,2,4,1],   suf:'m(add9)', hint:'tríade menor com a 9ª, sem a 7ª.' },
+    '7M9':  { label:'7M(9)',    semis:[0,4,7,11,14],    ls:[0,2,4,6,1], suf:'7M(9)',   hint:'7M com a 9ª maior no topo.' },
+    m79:    { label:'m7(9)',    semis:[0,3,7,10,14],    ls:[0,2,4,6,1], suf:'m7(9)',   hint:'m7 com a 9ª maior no topo.' },
+    '79':   { label:'7(9)',     semis:[0,4,7,10,14],    ls:[0,2,4,6,1], suf:'7(9)',    hint:'acorde com 7 e a 9ª maior no topo.' },
+    '7b9':  { label:'7(b9)',    semis:[0,4,7,10,13],    ls:[0,2,4,6,1], suf:'7(b9)',   hint:'acorde com 7 e a 9ª menor no topo (a 9ª fica um semitom acima da fundamental: soa bem tenso).' },
+    '7#9':  { label:'7(#9)',    semis:[0,4,7,10,15],    ls:[0,2,4,6,1], suf:'7(#9)',   hint:'acorde com 7 e a 9ª aumentada no topo (a "terça menor" por cima da terça maior, o som do blues).' },
+    '713':  { label:'7(13)',    semis:[0,4,7,10,21],    ls:[0,2,4,6,5], suf:'7(13)',   hint:'acorde com 7 e a 13ª maior (a 6ª) no topo.' },
+    '7b13': { label:'7(b13)',   semis:[0,4,7,10,20],    ls:[0,2,4,6,5], suf:'7(b13)',  hint:'acorde com 7 e a 13ª menor no topo (soa quase igual ao 7(#5): as duas respostas valem).' },
+  });
+  const NOMES = { m6:'m6', '7#5':'7(#5)', add9:'add9', madd9:'m(add9)', '7M9':'7M(9)', m79:'m7(9)', '79':'7(9)', '7b9':'7(b9)', '7#9':'7(#9)', '713':'7(13)', '7b13':'7(b13)',
+                  maior:'maior', menor:'menor', dim:'tríade diminuta', aum:'aumentado', '7M':'7M', m7:'m7', '7':'com 7 (dominante)', m7b5:'m7(b5)', dim7:'diminuto' };
 
   const ans = ks => ks.map(k => ({ key:k, label:QUAL[k].label }));
-  const PHASES = [
-    { id:1, title:"Fase 1 — Maior ou menor", desc:"Tríade maior contra tríade menor.", answers: ans(['maior','menor']) },
-    { id:2, title:"Fase 2 — Maior, menor e diminuta", desc:"Três tríades.", answers: ans(['maior','menor','dim']) },
-    { id:3, title:"Fase 3 — As quatro tríades", desc:"Maior, menor, diminuta e aumentada.", answers: ans(['maior','menor','dim','aum']) },
-    { id:4, title:"Fase 4 — Tétrades: 7M ou 7", desc:"Duas tétrades de terça maior.", answers: ans(['7M','7']) },
-    { id:5, title:"Fase 5 — 7M, m7 e 7", desc:"As tétrades do campo harmônico mais comuns.", answers: ans(['7M','m7','7']) },
-    { id:6, title:"Fase 6 — Com meio-diminuto", desc:"7M, m7, 7 e m7(b5).", answers: ans(['7M','m7','7','m7b5']) },
-    { id:7, title:"Fase 7 — Todas as tétrades", desc:"7M, m7, 7, m7(b5) e diminuta com 7ª.", answers: ans(['7M','m7','7','m7b5','dim7']) },
-    { id:8, title:"Fase 8 — Tudo misturado", desc:"As quatro tríades e as cinco tétrades.", answers: ans(['maior','menor','dim','aum','7M','m7','7','m7b5','dim7']) },
+  const PHASES_BASICO = [
+    { id:1, title:"Fase 1 — Maiores e menores", desc:"Descubra de ouvido qual dos acordes tocou.", answers: ans(['maior','menor']) },
+    { id:2, title:"Fase 2 — Maiores e com 7", desc:"Descubra de ouvido qual dos acordes tocou.", answers: ans(['maior','7']) },
+    { id:3, title:"Fase 3 — Menores e com 7", desc:"Descubra de ouvido qual dos acordes tocou.", answers: ans(['menor','7']) },
+    { id:4, title:"Fase 4 — Maiores, menores e com 7", desc:"Descubra de ouvido qual dos acordes tocou.", answers: ans(['maior','menor','7']) },
+    { id:5, title:"Fase 5 — Maiores e diminutos", desc:"Descubra de ouvido qual dos acordes tocou.", answers: ans(['maior','dim7']) },
+    { id:6, title:"Fase 6 — Menores e diminutos", desc:"Descubra de ouvido qual dos acordes tocou.", answers: ans(['menor','dim7']) },
+    { id:7, title:"Fase 7 — Com 7 e diminutos", desc:"Descubra de ouvido qual dos acordes tocou.", answers: ans(['7','dim7']) },
+    { id:8, title:"Fase 8 — Maiores, menores, com 7 e diminutos", desc:"Descubra de ouvido qual dos acordes tocou.", answers: ans(['maior','menor','7','dim7']) },
+    { id:9, title:"Fase 9 — Maiores e 7M", desc:"Descubra de ouvido qual dos acordes tocou.", answers: ans(['maior','7M']) },
+    { id:10, title:"Fase 10 — Menores e 7M", desc:"Descubra de ouvido qual dos acordes tocou.", answers: ans(['menor','7M']) },
+    { id:11, title:"Fase 11 — 7M e com 7", desc:"Descubra de ouvido qual dos acordes tocou.", answers: ans(['7M','7']) },
+    { id:12, title:"Fase 12 — 7M e diminutos", desc:"Descubra de ouvido qual dos acordes tocou.", answers: ans(['7M','dim7']) },
+    { id:13, title:"Fase 13 — Maiores, menores, 7M, com 7 e diminutos", desc:"Descubra de ouvido qual dos acordes tocou.", answers: ans(['maior','menor','7M','7','dim7']) },
+    { id:14, title:"Fase 14 — Todos os acordes", desc:"Tudo misturado: inclui também a tríade diminuta, a aumentada, o m7 e o m7(b5) (meio-diminuto).", answers: ans(['maior','menor','dim','aum','7M','m7','7','m7b5','dim7']) },
   ];
 
+  // nível AVANÇADO: quase sempre dois acordes que diferem em UMA nota, para o ouvido aprender o que procurar
+  const D0 = "Descubra de ouvido qual dos acordes tocou.";
+  let advN = 0;
+  const adv = (group, name, ks, desc) => ({ id: ++advN, group, title: `Fase ${advN} — ${name}`, desc: desc || D0, answers: ans(ks) });
+  const PHASES_AV = [
+    adv("Meio-diminuto e m6", "Diminuto e m7(b5)", ['dim7','m7b5']),
+    adv("Meio-diminuto e m6", "m7 e m7(b5)", ['m7','m7b5']),
+    adv("Meio-diminuto e m6", "Menor e m6", ['menor','m6']),
+    adv("Meio-diminuto e m6", "m6 e m7", ['m6','m7']),
+    adv("Meio-diminuto e m6", "m6 e m7(b5)", ['m6','m7b5'], "Desafio: os dois têm as mesmas notas (Cm6 = Am7(b5)). O que muda é qual nota está no baixo."),
+    adv("Meio-diminuto e m6", "Menor, m6, m7, m7(b5) e diminuto", ['menor','m6','m7','m7b5','dim7']),
+    adv("Aumentados", "Maior e aumentado", ['maior','aum']),
+    adv("Aumentados", "Com 7 e 7(#5)", ['7','7#5']),
+    adv("Aumentados", "Maior, aumentado, com 7 e 7(#5)", ['maior','aum','7','7#5']),
+    adv("Acordes com add9 e 9ª", "Maior e add9", ['maior','add9']),
+    adv("Acordes com add9 e 9ª", "Menor e m(add9)", ['menor','madd9']),
+    adv("Acordes com add9 e 9ª", "7M e 7M(9)", ['7M','7M9']),
+    adv("Acordes com add9 e 9ª", "m7 e m7(9)", ['m7','m79']),
+    adv("Acordes com add9 e 9ª", "Maior, add9, menor e m(add9)", ['maior','add9','menor','madd9']),
+    adv("Acordes com add9 e 9ª", "7M, 7M(9), m7 e m7(9)", ['7M','7M9','m7','m79']),
+    adv("Tensões no acorde com 7", "Com 7 e 7(9)", ['7','79']),
+    adv("Tensões no acorde com 7", "7(9) e 7(b9)", ['79','7b9']),
+    adv("Tensões no acorde com 7", "7(b9) e 7(#9)", ['7b9','7#9']),
+    adv("Tensões no acorde com 7", "7(9), 7(b9) e 7(#9)", ['79','7b9','7#9']),
+    adv("Tensões no acorde com 7", "7(13) e 7(b13)", ['713','7b13']),
+    adv("Tensões no acorde com 7", "Todas as tensões do acorde com 7", ['7','79','7b9','7#9','713','7b13']),
+    adv("Tudo misturado", "Todos os acordes avançados", ['m6','m7b5','dim7','aum','7#5','add9','madd9','7M9','m79','79','7b9','7#9','713','7b13'],
+        "Tudo misturado. O 7(#5) e o 7(b13) soam quase iguais: as duas respostas valem."),
+  ];
+  let PHASES = PHASES_BASICO;
+
   let lastRootSym = null;
+
+  // acorde diminuto: usa a grafia teórica quando é simples; senão, o nome enarmônico mais simples (Lá no lugar de Si dobrado bemol)
+  function spellSimple(l, a, semis, ls){
+    const root = note(l, a);
+    return semis.map((s, i)=>{
+      if(i === 0) return root;
+      const L = LETTERS[(LETTERS.indexOf(l) + ls[i]) % 7];
+      const pc = (root.pc + s) % 12;
+      let acc = (((pc - NAT_PC[L]) % 12) + 12) % 12;
+      if(acc > 6) acc -= 12;
+      if(Math.abs(acc) <= 1 && !AVOID.has(note(L, acc).sym)) return note(L, acc);
+      const nat = LETTERS.find(x => NAT_PC[x] === pc);
+      return nat ? note(nat, 0) : note(LETTERS.find(x => (NAT_PC[x] + 11) % 12 === pc), -1);
+    });
+  }
 
   // uma pergunta = fundamental sorteada + qualidade: juntas (acorde) ou subindo, nota por nota (arpejo)
   function makeQuestion(phase, key){
     const ql = QUAL[key];
     const opts = [];
     ROOTS_ALL.forEach(([l, a])=>{
-      const names = spellFrom(l, a, ql.semis, ql.ls);
+      const names = key === 'dim7' ? spellSimple(l, a, ql.semis, ql.ls) : spellFrom(l, a, ql.semis, ql.ls);
       if(names) opts.push(names);
     });
     const pool = opts.filter(n => n[0].sym !== lastRootSym);
@@ -656,11 +734,13 @@
     if(mode === 'arpejo'){
       events = mids.map((m, i)=>({ notes:[m], at:i * 460, dur: i === n - 1 ? 2000 : 1100, lit: 400, vol: 0.2 }));
     } else {
-      events = [{ notes:mids, at:0, dur:2400, lit:2400, vol: n === 3 ? 0.13 : 0.1 }];
+      events = [{ notes:mids, at:0, dur:2400, lit:2400, vol: n === 3 ? 0.13 : n === 4 ? 0.1 : 0.085 }];
     }
     const nome = `${root.name} ${NOMES[key]}`;
     const explain = `${nome} (${root.sym}${ql.suf}): <b>${names.map(x => x.name).join(' – ')}</b>. ${ql.hint[0].toUpperCase() + ql.hint.slice(1)}`;
-    return { events, explain };
+    // o 7(#5) e o 7(b13) soam quase iguais: as duas respostas valem
+    const accept = (key === '7#5' || key === '7b13') ? ['7#5', '7b13'] : [key];
+    return { events, explain, accept };
   }
 
   let bestStreaks = {};
@@ -668,6 +748,16 @@
     const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if(parsed && typeof parsed === 'object') bestStreaks = parsed;
   }catch(e){ bestStreaks = {}; }
+
+  const LEVELS = [
+    { id:'basico',   label:'Básico' },
+    { id:'avancado', label:'Avançado' },
+  ];
+  let level = 'basico';
+  try{
+    const s = localStorage.getItem(STORAGE_KEY + '_nivel');
+    if(s === 'avancado'){ level = s; PHASES = PHASES_AV; }
+  }catch(e){}
 
   let mode = MODES ? MODES[0].id : '';
   try{
@@ -691,6 +781,7 @@
   const transitionScreen = document.getElementById('transitionScreen');
   const phaseGrid = document.getElementById('phaseGrid');
   const modeToggle = document.getElementById('modeToggle');
+  const levelToggle = document.getElementById('levelToggle');
   const faseLabel = document.getElementById('faseLabel');
   const questionText = document.getElementById('questionText');
   const questionIndexLabel = document.getElementById('questionIndexLabel');
@@ -786,7 +877,27 @@
     }).catch(()=>{ pianoBuffers = null; });
     return pianoReady;
   }
-  function pianoNote(midi, durMs, gainPeak, delayMs){
+  // reforço de volume do piano (celular tem pouco volume): cerca de +10 dB, com limitador suave para não distorcer.
+  // Linear até 0,6 e depois arredonda, sem passar de ~0,98. O som de acerto não passa por aqui.
+  const PIANO_BOOST = 3.2;
+  let loudBus = null;
+  function pianoOutput(ctx){
+    if(loudBus) return loudBus;
+    const n = 4096, R = 8, curve = new Float32Array(n);
+    for(let i = 0; i < n; i++){
+      const x = (i / (n - 1) * 2 - 1) * R, a = Math.abs(x);
+      curve[i] = Math.sign(x) * (a <= 0.6 ? a : 0.6 + 0.38 * Math.tanh((a - 0.6) / 0.38));
+    }
+    const gain = ctx.createGain();
+    gain.gain.value = PIANO_BOOST / R;
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = curve;
+    gain.connect(shaper);
+    shaper.connect(ctx.destination);
+    loudBus = gain;
+    return loudBus;
+  }
+  function pianoNote(midi, durMs, gainPeak, delayMs, direct){
     const ctx = ensureAudioCtx();
     const keys = Object.keys(pianoBuffers).map(Number);
     let best = keys[0];
@@ -802,17 +913,17 @@
     g.gain.setValueAtTime(peak, start);
     g.gain.setValueAtTime(peak, end);
     g.gain.linearRampToValueAtTime(0.0001, end + 0.22);
-    src.connect(g).connect(ctx.destination);
+    src.connect(g).connect(direct ? ctx.destination : pianoOutput(ctx));
     src.start(start);
     src.stop(end + 0.3);
   }
   // usa o piano; se o navegador não conseguir decodificar as amostras, cai para um som sintético
-  function tone(midi, durMs, gainPeak, delayMs){
-    if(pianoBuffers) pianoNote(midi, durMs, gainPeak, delayMs);
+  function tone(midi, durMs, gainPeak, delayMs, direct){
+    if(pianoBuffers) pianoNote(midi, durMs, gainPeak, delayMs, direct);
     else synthTone(midi, durMs, gainPeak, delayMs);
   }
   function playCorrectSound(){
-    tone(79, 220, 0.16, 0); tone(84, 320, 0.14, 110);
+    tone(79, 220, 0.16, 0, true); tone(84, 320, 0.14, 110, true);   // acerto: volume de sempre
   }
 
   function playWrongSound(){
@@ -822,7 +933,14 @@
   function currentPhaseObj(){ return PHASES.find(p => p.id === currentPhase); }
 
   // recordes separados por modo (quando o jogo tem modos)
-  function recKey(id){ return MODES ? mode + '_' + id : String(id); }
+  function recKey(id){ return (level === 'avancado' ? 'av_' : '') + (MODES ? mode + '_' + id : String(id)); }
+
+  function setLevel(l){
+    level = l;
+    PHASES = l === 'avancado' ? PHASES_AV : PHASES_BASICO;
+    try{ localStorage.setItem(STORAGE_KEY + '_nivel', l); }catch(e){}
+    renderMenu();
+  }
 
   function setMode(m){
     mode = m;
@@ -831,6 +949,16 @@
   }
 
   function renderMenu(){
+    levelToggle.hidden = false;
+    levelToggle.innerHTML = '';
+    LEVELS.forEach(l=>{
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = l.label;
+      b.classList.toggle('active', l.id === level);
+      b.addEventListener('click', ()=> setLevel(l.id));
+      levelToggle.appendChild(b);
+    });
     if(MODES){
       modeToggle.hidden = false;
       modeToggle.innerHTML = '';
@@ -844,7 +972,15 @@
       });
     }
     phaseGrid.innerHTML = '';
+    let lastGroup = null;
     PHASES.forEach(p=>{
+      if(p.group && p.group !== lastGroup){
+        const h = document.createElement('h2');
+        h.className = 'phase-group';
+        h.textContent = p.group;
+        phaseGrid.appendChild(h);
+      }
+      lastGroup = p.group || null;
       const card = document.createElement('div');
       card.className = 'phase-card';
       const record = bestStreaks[recKey(p.id)] || 0;

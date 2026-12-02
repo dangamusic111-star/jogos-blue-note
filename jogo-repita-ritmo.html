@@ -229,8 +229,8 @@
   .pulse.you.beat{ background:var(--brass); border-color:var(--brass); }
 
   .tap-pad{
-    width:210px;
-    height:110px;
+    width:280px;
+    height:150px;
     border-radius:14px;
     border:3px dashed var(--white-key-edge);
     background:var(--ivory);
@@ -245,7 +245,13 @@
     transition:background-color .06s, border-color .06s, transform .06s;
   }
   .tap-pad small{ display:block; font-weight:500; font-size:12px; margin-top:4px; }
-  .tap-pad.live{ border-color:var(--brass); color:var(--walnut); }
+  /* um botão só para tudo: ouvir -> contagem -> ouça -> toque aqui */
+  .tap-pad .pad-main{ display:block; font-size:22px; letter-spacing:.02em; }
+  .tap-pad.idle{ background:var(--walnut); border:3px solid var(--walnut); color:#fff; }
+  .tap-pad.count, .tap-pad.model{ border:3px solid var(--walnut-soft); background:var(--ivory-2); color:var(--walnut); cursor:default; }
+  .tap-pad.count .pad-main{ font-family:'Fraunces', serif; font-size:60px; line-height:1; }
+  .tap-pad.you{ border:3px solid var(--brass); color:var(--walnut); }
+  .tap-pad.done{ opacity:.55; cursor:default; }
   .tap-pad.hit{ background:#FFF3E9; border-color:var(--brass); transform:scale(0.97); }
 
   .action-row{
@@ -478,11 +484,9 @@
       <p class="status-text" id="statusText">Pronto?</p>
       <p class="status-sub" id="statusSub">Clique em "Ouvir o ritmo". Primeiro vêm 4 batidas de preparação, depois o ritmo, depois a sua vez.</p>
       <div class="stage-row">
-        <div class="pulse" id="pulse"></div>
-        <button type="button" class="tap-pad" id="tapPad">TOQUE AQUI<small>ou aperte a barra de espaço</small></button>
+        <button type="button" class="tap-pad idle" id="tapPad"><span class="pad-main">&#9654; OUVIR O RITMO</span><small>ou aperte a barra de espaço</small></button>
       </div>
       <div class="action-row">
-        <button type="button" class="act-btn" id="startBtn">&#9654; Ouvir o ritmo</button>
         <button type="button" class="act-btn" id="finishBtn" hidden>&#10003; Terminei</button>
         <button type="button" class="act-btn secondary" id="restartBtn" hidden>&#8635; Ouvir de novo</button>
       </div>
@@ -523,16 +527,17 @@
 
 <script>
   // ===== MÓDULO DE TEMPO BEGIN (idêntico em jogo-metronomo.html e jogo-repita-ritmo.html) =====
-  // Mede o "bater no tempo" separando três coisas, porque cada uma conta uma história diferente:
+  // Mede o "bater no tempo" separando coisas que contam histórias diferentes (a nota geral usa só as duas últimas):
   //  - alinhamento: erro médio (viés) das batidas em relação ao pulso. Pode ser o equipamento, não o aluno;
   //  - regularidade: o quanto as batidas variam em torno desse erro médio (o aluno é constante?);
   //  - intervalos: a distância entre uma batida e a seguinte, comparada à esperada (não depende de latência nenhuma).
   // O atraso do aparelho é descontado por uma calibração guardada no navegador (separada para teclado e toque).
   const TEMPO = (() => {
     const KEY = 'tempoCalibracao_v1';
-    // equilíbrio: com o aparelho calibrado, 60% constância (regularidade + intervalos) e 40% alinhamento;
-    // sem calibração o alinhamento pesa só 15%, porque não dá para separar o atraso do aparelho do atraso do aluno
-    const W_REG = 0.35, W_INT = 0.25, W_ALI_CAL = 0.40, W_ALI_SEM = 0.15;
+    // a nota geral tem 2 partes: intervalos entre as batidas (60%) e alinhamento ao pulso (40% com o aparelho calibrado;
+    // sem calibração só 15%, porque não dá para separar o atraso do aparelho do atraso do aluno).
+    // A regularidade (sigma) ainda é calculada, mas não entra na nota nem aparece na tela.
+    const W_REG = 0, W_INT = 0.60, W_ALI_CAL = 0.40, W_ALI_SEM = 0.15;
     const SRC_NAME = { key: 'teclado', pointer: 'toque/mouse' };
     let ensureCtx = null;
     let menuMount = null;
@@ -673,30 +678,28 @@
     }
     function renderBreakdown(el, an){
       ensureStyles();
-      const reg = an.sigma === null
-        ? 'Poucas batidas para medir (precisa de 4 ou mais).'
-        : `Seus toques variaram cerca de ±${Math.round(an.sigma)} ms em volta do seu próprio ritmo médio. Mostra se você é constante.`;
+      // três notas, com nomes curtos e uma frase de uma linha cada
       const intv = an.meanIE === null
         ? 'Poucas batidas seguidas para medir.'
-        : `Erro médio de ${Math.round(an.meanIE)} ms entre uma batida e a seguinte. Não depende do atraso do aparelho.`;
+        : `A distância entre as batidas estava certa? Errou ${Math.round(an.meanIE)} ms por batida.`;
       let ali;
-      if(an.n === 0){ ali = 'Nenhuma batida foi reconhecida.'; }
+      if(an.n === 0){ ali = 'Nenhuma batida reconhecida.'; }
       else {
         const b = Math.round(Math.abs(an.bias));
         const dir = an.bias > 0 ? 'atrasado' : 'adiantado';
-        ali = (b < 8 ? 'Suas batidas ficaram alinhadas ao pulso.' : `Em média ${b} ms ${dir} em relação ao pulso.`) +
-          (an.calibrated ? ' Já descontado o ajuste do seu aparelho.' : ' Sem calibração do aparelho, perdoamos até 60 ms e esta parte pesa menos na nota.');
+        ali = (b < 8 ? 'Suas batidas caíram em cima do pulso!' : `Em cima do pulso? Em média ${b} ms ${dir}.`) +
+          (an.calibrated ? '' : ' Sem calibração, esta parte vale menos.');
       }
-      let extra = `<p class="tp-line">Batidas reconhecidas: <b>${an.n} de ${an.total}</b>${an.extras.length ? ` · ${an.extras.length} a mais` : ''}.</p>`;
+      let extra = `<p class="tp-line">Batidas contadas: <b>${an.n} de ${an.total}</b>${an.extras.length ? ` · ${an.extras.length} a mais` : ''}.</p>`;
       if(an.drift){
         extra += Math.abs(an.drift.totalMs) >= 30
-          ? `<p class="tp-line">Andamento: você foi ${an.drift.totalMs > 0 ? 'atrasando' : 'adiantando'} ao longo da rodada (cerca de ${Math.round(Math.abs(an.drift.totalMs))} ms do começo ao fim).</p>`
-          : `<p class="tp-line">Andamento: estável do começo ao fim.</p>`;
+          ? `<p class="tp-line">Você foi ${an.drift.totalMs > 0 ? 'atrasando' : 'adiantando'} ao longo da rodada.</p>`
+          : `<p class="tp-line">Ritmo estável do começo ao fim.</p>`;
       }
       if(!an.calibrated){
-        extra += `<p class="tp-note">Dica: calibre o seu aparelho (10 segundos) para uma nota mais justa. <button type="button" class="tp-link" data-tempo-calib>Calibrar agora</button></p>`;
+        extra += `<p class="tp-note">Dica: calibre o aparelho (10 segundos) para uma nota mais justa. <button type="button" class="tp-link" data-tempo-calib>Calibrar agora</button></p>`;
       }
-      el.innerHTML = `<div class="tp-rows">${bar('Regularidade', an.scores.reg, reg)}${bar('Intervalos entre batidas', an.scores.int, intv)}${bar('Alinhamento ao pulso', an.scores.ali, ali)}</div>${extra}`;
+      el.innerHTML = `<div class="tp-rows">${bar('Intervalos', an.scores.int, intv)}${bar('Alinhamento', an.scores.ali, ali)}</div>${extra}`;
       const lnk = el.querySelector('[data-tempo-calib]');
       if(lnk) lnk.addEventListener('click', openCalibration);
     }
@@ -709,7 +712,7 @@
       osc.frequency.value = accent ? 1800 : 1250;
       const start = Math.max(at, ctx.currentTime);
       gain.gain.setValueAtTime(0, start);
-      gain.gain.linearRampToValueAtTime(accent ? 0.16 : 0.1, start + 0.004);
+      gain.gain.linearRampToValueAtTime(accent ? 0.45 : 0.3, start + 0.004);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.04);
       osc.connect(gain).connect(ctx.destination);
       osc.start(start);
@@ -1058,9 +1061,7 @@
   const bestLabel = document.getElementById('bestLabel');
   const statusText = document.getElementById('statusText');
   const statusSub = document.getElementById('statusSub');
-  const pulse = document.getElementById('pulse');
   const tapPad = document.getElementById('tapPad');
-  const startBtn = document.getElementById('startBtn');
   const finishBtn = document.getElementById('finishBtn');
   const restartBtn = document.getElementById('restartBtn');
   const resultBox = document.getElementById('resultBox');
@@ -1100,8 +1101,8 @@
     osc.start(start);
     osc.stop(start + durS + 0.03);
   }
-  const clickSound = (at, accent) => tone('sine', accent ? 1800 : 1250, 0.035, accent ? 0.16 : 0.1, at);
-  const modelSound = (at) => tone('triangle', 330, 0.25, 0.32, at);
+  const clickSound = (at, accent) => tone('sine', accent ? 1800 : 1250, 0.035, accent ? 0.42 : 0.28, at);
+  const modelSound = (at) => tone('triangle', 330, 0.25, 0.65, at);
   const tapSound = () => tone('sine', 640, 0.13, 0.2, 0);
 
   function currentPhaseObj(){ return PHASES.find(p => p.id === currentPhase); }
@@ -1134,11 +1135,15 @@
     bestLabel.textContent = bestStreaks[currentPhase] || 0;
   }
 
+  // o botão grande muda de papel: idle (ouvir o ritmo) -> count (1 2 3 4) -> model (ouça) -> you (toque aqui) -> done
+  function setPad(state, main, sub){
+    tapPad.className = 'tap-pad ' + state;
+    tapPad.dataset.state = state;
+    tapPad.innerHTML = '<span class="pad-main">' + main + '</span>' + (sub ? '<small>' + sub + '</small>' : '');
+  }
+
   function stopRun(){
     if(run){ cancelAnimationFrame(run.raf); clearInterval(run.sched); run = null; }
-    pulse.className = 'pulse';
-    pulse.textContent = '';
-    tapPad.classList.remove('live');
     finishBtn.hidden = true;
     restartBtn.hidden = true;
   }
@@ -1176,8 +1181,7 @@
     rhythm = makeRhythm(currentPhaseObj());
     attempts = 0;
     resultBox.hidden = true;
-    startBtn.hidden = false;
-    startBtn.textContent = '▶ Ouvir o ritmo';
+    setPad('idle', '&#9654; OUVIR O RITMO', 'ou aperte a barra de espaço');
     statusText.textContent = 'Pronto?';
     statusSub.textContent = `${rhythm.label} · ${rhythm.L} ${plural(rhythm.L, 'compasso', 'compassos')} · 1 compasso de preparação, o ritmo e depois a sua vez, com o metrônomo seguindo.`;
     updateTopbar();
@@ -1189,7 +1193,6 @@
     const ctx = ensureAudioCtx();
     stopRun();
     resultBox.hidden = true;
-    startBtn.hidden = true;
     if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
 
     const beatMs = 60000 / rhythm.bpm;
@@ -1221,7 +1224,7 @@
     scheduleClicks();
     run.sched = setInterval(scheduleClicks, 120);
 
-    tapPad.classList.add('live');
+    setPad('count', '&hellip;', '');
     restartBtn.hidden = false;
     finishBtn.hidden = true;
     statusText.textContent = 'Prepare-se...';
@@ -1236,8 +1239,8 @@
         showBeat(k);
       }
       if(rel >= run.youStart) updateWaitInfo(rel);
-      // termina sozinho: tempo esgotado, ou o aluno já tocou todas as batidas e parou por um tempo
-      if(rel > run.endMs || (run.taps.length >= rhythm.onsets.length && rel - run.lastTapRel > run.beatMs * 1.2)){
+      // termina sozinho: tempo esgotado, ou assim que o aluno toca a quantidade de batidas do ritmo (já dá para avaliar)
+      if(rel > run.endMs || (run.taps.length >= rhythm.onsets.length && rel - run.lastTapRel > 250)){
         finishAttempt();
         return;
       }
@@ -1250,16 +1253,17 @@
     const beats = rhythm.beats;
     const bar = Math.floor(k / beats);                 // 0 = compasso de preparação
     const seg = bar < 1 ? 'count' : bar < 1 + rhythm.L ? 'model' : 'you';
-    pulse.className = 'pulse ' + (seg === 'model' ? 'model' : seg === 'you' ? 'you' : '') + ' beat';
-    pulse.textContent = String((k % beats) + 1);
-    setTimeout(()=> pulse && pulse.classList.remove('beat'), 110);
+    // sem luzinha piscando: só o clique do metrônomo; a contagem (1 2 3 4) aparece em número, dentro do botão grande
     if(seg === 'count'){
       statusText.textContent = 'Prepare-se...';
+      setPad('count', String((k % beats) + 1), '');
     } else if(seg === 'model'){
       statusText.textContent = 'Ouça o ritmo';
       statusSub.textContent = `Compasso ${bar} de ${rhythm.L}. Preste atenção em onde caem as batidas.`;
+      if(tapPad.dataset.state !== 'model') setPad('model', 'OUÇA O RITMO', '');
     } else {
       statusText.textContent = 'Sua vez! Repita o ritmo';
+      if(tapPad.dataset.state !== 'you') setPad('you', 'TOQUE AQUI', 'ou aperte a barra de espaço');
       finishBtn.hidden = false;
     }
   }
@@ -1276,19 +1280,22 @@
 
   // ---- toques do aluno ----
   function registerTap(src, e){
+    if(!run) return;
+    const rel = TEMPO.eventTime(e) - run.perfStart - run.latencyMs;
+    // só valem os toques depois do ritmo (com folga de meia subdivisão); antes disso o botão fica quieto
+    if(rel < run.youStart - run.unitMs * 0.6) return;
     tapSound();
     tapPad.classList.add('hit');
     setTimeout(()=> tapPad.classList.remove('hit'), 90);
-    if(!run) return;
-    const rel = TEMPO.eventTime(e) - run.perfStart - run.latencyMs;
-    // só valem os toques depois do ritmo (com folga de meia subdivisão)
-    if(rel >= run.youStart - run.unitMs * 0.6){
-      run.taps.push({ t: rel, src });
-      run.lastTapRel = rel;
-    }
+    run.taps.push({ t: rel, src });
+    run.lastTapRel = rel;
   }
   document.addEventListener('keydown', (e)=>{
-    if(!run) return;
+    if(!run){
+      // parado e pronto para ouvir: a barra de espaço faz o mesmo que o botão grande
+      if(e.code === 'Space' && !gameScreen.hidden && tapPad.dataset.state === 'idle'){ e.preventDefault(); if(!e.repeat) startAttempt(); }
+      return;
+    }
     if(e.code === 'Space'){
       e.preventDefault();
       if(e.repeat) return;
@@ -1300,6 +1307,7 @@
   });
   tapPad.addEventListener('pointerdown', (e)=>{
     e.preventDefault();
+    if(!run){ if(tapPad.dataset.state === 'idle') startAttempt(); return; }
     registerTap('pointer', e);
   });
   tapPad.addEventListener('keydown', (e)=>{ if(e.code === 'Space' || e.code === 'Enter') e.preventDefault(); });
@@ -1410,7 +1418,7 @@
   function showResult(an, r){
     const pass = an.geral >= PASS_PCT;
     resultBox.hidden = false;
-    startBtn.hidden = true;
+    setPad('done', '&#10003; PRONTO', 'veja o resultado abaixo');
     resultPct.textContent = an.geral + '%';
     const extraTxt = an.extras.length ? ` · ${an.extras.length} batida${an.extras.length === 1 ? '' : 's'} a mais` : '';
     resultMsg.textContent = r.noTaps ? 'Não ouvi nenhuma batida na sua vez.' : `${an.n} de ${an.total} batidas reconhecidas${extraTxt}`;
@@ -1437,7 +1445,6 @@
   }
 
   retryBtn.addEventListener('click', startAttempt);
-  startBtn.addEventListener('click', startAttempt);
   nextBtn.addEventListener('click', ()=>{
     if(rhythmIdx >= rhythmsPerPhase(currentPhaseObj())){
       showTransition();

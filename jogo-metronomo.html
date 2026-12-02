@@ -389,13 +389,13 @@
     <div class="phase-grid" id="phaseGrid">
       <div class="phase-card">
         <h3>Fase 1 — Andamento Aleatório</h3>
-        <p>O andamento é sorteado automaticamente, entre 60 e 180 BPM. Depois de uma contagem de preparação, o metrônomo toca 40 batidas — aperte a barra de espaço bem em cima de cada uma.</p>
+        <p>O andamento é sorteado automaticamente, entre 60 e 180 BPM. Depois de uma contagem de preparação (4, 3, 2, 1), o metrônomo toca 25 batidas — aperte a barra de espaço bem em cima de cada uma.</p>
         <div class="record" id="record1">Recorde: —</div>
         <button type="button" id="startRandomBtn">Começar</button>
       </div>
       <div class="phase-card">
         <h3>Fase 2 — Escolha o Andamento</h3>
-        <p>Escolha você mesmo o andamento do metrônomo, entre 60 e 180 BPM, e depois acompanhe as 40 batidas.</p>
+        <p>Escolha você mesmo o andamento do metrônomo, entre 60 e 180 BPM, e depois acompanhe as 25 batidas.</p>
         <div class="bpm-picker">
           <input type="range" id="bpmSlider" min="60" max="180" value="120">
           <div class="bpm-picker-value"><span id="bpmSliderValue">120</span> BPM</div>
@@ -425,7 +425,7 @@
       <button id="stopBtn">&larr; Parar</button>
       <div class="stat">Fase <span id="faseLabel"></span></div>
       <div class="stat">Andamento: <span id="bpmLabel">0</span> BPM</div>
-      <div class="stat">Batida: <span id="beatIndexLabel">0</span>/<span id="totalBeatsLabel">40</span></div>
+      <div class="stat">Batida: <span id="beatIndexLabel">0</span>/<span id="totalBeatsLabel">25</span></div>
     </div>
 
     <div class="metronome-box">
@@ -444,7 +444,7 @@
       <p class="result-percentage" id="resultPercentage">0%</p>
       <p class="result-message" id="resultMessage"></p>
       <div id="breakdown"></div>
-      <p class="result-label">Cada batida</p>
+      <p class="result-label">Cada batida <small style="font-weight:500;text-transform:none;letter-spacing:0">(verde: no tempo · laranja: fora do tempo · vermelha: faltou)</small></p>
       <div class="beat-dots" id="beatDots"></div>
       <p class="result-record" id="resultRecord"></p>
       <button id="playAgainBtn" type="button">Jogar de novo</button>
@@ -456,16 +456,17 @@
 
 <script>
   // ===== MÓDULO DE TEMPO BEGIN (idêntico em jogo-metronomo.html e jogo-repita-ritmo.html) =====
-  // Mede o "bater no tempo" separando três coisas, porque cada uma conta uma história diferente:
+  // Mede o "bater no tempo" separando coisas que contam histórias diferentes (a nota geral usa só as duas últimas):
   //  - alinhamento: erro médio (viés) das batidas em relação ao pulso. Pode ser o equipamento, não o aluno;
   //  - regularidade: o quanto as batidas variam em torno desse erro médio (o aluno é constante?);
   //  - intervalos: a distância entre uma batida e a seguinte, comparada à esperada (não depende de latência nenhuma).
   // O atraso do aparelho é descontado por uma calibração guardada no navegador (separada para teclado e toque).
   const TEMPO = (() => {
     const KEY = 'tempoCalibracao_v1';
-    // equilíbrio: com o aparelho calibrado, 60% constância (regularidade + intervalos) e 40% alinhamento;
-    // sem calibração o alinhamento pesa só 15%, porque não dá para separar o atraso do aparelho do atraso do aluno
-    const W_REG = 0.35, W_INT = 0.25, W_ALI_CAL = 0.40, W_ALI_SEM = 0.15;
+    // a nota geral tem 2 partes: intervalos entre as batidas (60%) e alinhamento ao pulso (40% com o aparelho calibrado;
+    // sem calibração só 15%, porque não dá para separar o atraso do aparelho do atraso do aluno).
+    // A regularidade (sigma) ainda é calculada, mas não entra na nota nem aparece na tela.
+    const W_REG = 0, W_INT = 0.60, W_ALI_CAL = 0.40, W_ALI_SEM = 0.15;
     const SRC_NAME = { key: 'teclado', pointer: 'toque/mouse' };
     let ensureCtx = null;
     let menuMount = null;
@@ -606,30 +607,28 @@
     }
     function renderBreakdown(el, an){
       ensureStyles();
-      const reg = an.sigma === null
-        ? 'Poucas batidas para medir (precisa de 4 ou mais).'
-        : `Seus toques variaram cerca de ±${Math.round(an.sigma)} ms em volta do seu próprio ritmo médio. Mostra se você é constante.`;
+      // três notas, com nomes curtos e uma frase de uma linha cada
       const intv = an.meanIE === null
         ? 'Poucas batidas seguidas para medir.'
-        : `Erro médio de ${Math.round(an.meanIE)} ms entre uma batida e a seguinte. Não depende do atraso do aparelho.`;
+        : `A distância entre as batidas estava certa? Errou ${Math.round(an.meanIE)} ms por batida.`;
       let ali;
-      if(an.n === 0){ ali = 'Nenhuma batida foi reconhecida.'; }
+      if(an.n === 0){ ali = 'Nenhuma batida reconhecida.'; }
       else {
         const b = Math.round(Math.abs(an.bias));
         const dir = an.bias > 0 ? 'atrasado' : 'adiantado';
-        ali = (b < 8 ? 'Suas batidas ficaram alinhadas ao pulso.' : `Em média ${b} ms ${dir} em relação ao pulso.`) +
-          (an.calibrated ? ' Já descontado o ajuste do seu aparelho.' : ' Sem calibração do aparelho, perdoamos até 60 ms e esta parte pesa menos na nota.');
+        ali = (b < 8 ? 'Suas batidas caíram em cima do pulso!' : `Em cima do pulso? Em média ${b} ms ${dir}.`) +
+          (an.calibrated ? '' : ' Sem calibração, esta parte vale menos.');
       }
-      let extra = `<p class="tp-line">Batidas reconhecidas: <b>${an.n} de ${an.total}</b>${an.extras.length ? ` · ${an.extras.length} a mais` : ''}.</p>`;
+      let extra = `<p class="tp-line">Batidas contadas: <b>${an.n} de ${an.total}</b>${an.extras.length ? ` · ${an.extras.length} a mais` : ''}.</p>`;
       if(an.drift){
         extra += Math.abs(an.drift.totalMs) >= 30
-          ? `<p class="tp-line">Andamento: você foi ${an.drift.totalMs > 0 ? 'atrasando' : 'adiantando'} ao longo da rodada (cerca de ${Math.round(Math.abs(an.drift.totalMs))} ms do começo ao fim).</p>`
-          : `<p class="tp-line">Andamento: estável do começo ao fim.</p>`;
+          ? `<p class="tp-line">Você foi ${an.drift.totalMs > 0 ? 'atrasando' : 'adiantando'} ao longo da rodada.</p>`
+          : `<p class="tp-line">Ritmo estável do começo ao fim.</p>`;
       }
       if(!an.calibrated){
-        extra += `<p class="tp-note">Dica: calibre o seu aparelho (10 segundos) para uma nota mais justa. <button type="button" class="tp-link" data-tempo-calib>Calibrar agora</button></p>`;
+        extra += `<p class="tp-note">Dica: calibre o aparelho (10 segundos) para uma nota mais justa. <button type="button" class="tp-link" data-tempo-calib>Calibrar agora</button></p>`;
       }
-      el.innerHTML = `<div class="tp-rows">${bar('Regularidade', an.scores.reg, reg)}${bar('Intervalos entre batidas', an.scores.int, intv)}${bar('Alinhamento ao pulso', an.scores.ali, ali)}</div>${extra}`;
+      el.innerHTML = `<div class="tp-rows">${bar('Intervalos', an.scores.int, intv)}${bar('Alinhamento', an.scores.ali, ali)}</div>${extra}`;
       const lnk = el.querySelector('[data-tempo-calib]');
       if(lnk) lnk.addEventListener('click', openCalibration);
     }
@@ -642,7 +641,7 @@
       osc.frequency.value = accent ? 1800 : 1250;
       const start = Math.max(at, ctx.currentTime);
       gain.gain.setValueAtTime(0, start);
-      gain.gain.linearRampToValueAtTime(accent ? 0.16 : 0.1, start + 0.004);
+      gain.gain.linearRampToValueAtTime(accent ? 0.45 : 0.3, start + 0.004);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.04);
       osc.connect(gain).connect(ctx.destination);
       osc.start(start);
@@ -831,7 +830,7 @@
   // ===== MÓDULO DE TEMPO END =====
   const STORAGE_KEY = "jogoMetronomo_recordes_v2"; // v2: nota geral nova (regularidade + intervalos + alinhamento)
   const COUNT_IN_BEATS = 4;
-  const DEFAULT_SCORED_BEATS = 40;
+  const DEFAULT_SCORED_BEATS = 25;
 
   let bestPercentages = {};
   try{
@@ -945,10 +944,8 @@
     setTimeout(()=>{ metronomeVisual.classList.remove('beat', 'countin'); }, 110);
   }
 
-  function flashTap(){
-    metronomeVisual.classList.add('tapped');
-    setTimeout(()=> metronomeVisual.classList.remove('tapped'), 140);
-  }
+  // (sem luzinha no círculo ao tocar: o botão de toque já mostra que o toque foi registrado)
+  function flashTap(){}
 
   // cliques agendados todos de uma vez no relógio do áudio (bem mais preciso que setTimeout);
   // os osciladores ficam guardados para poder cancelar se o aluno sair no meio
@@ -961,7 +958,7 @@
     osc.type = 'sine';
     osc.frequency.value = isCountIn ? 660 : 1046.5;
     gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(isCountIn ? 0.07 : 0.1, start + 0.008);
+    gain.gain.linearRampToValueAtTime(isCountIn ? 0.22 : 0.32, start + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
     osc.connect(gain).connect(ctx.destination);
     osc.start(start);
@@ -1022,9 +1019,10 @@
           statusText.textContent = 'Prepare-se...';
           pulseVisual(true, String(COUNT_IN_BEATS - k));
         } else {
+          // valendo: sem luzinha piscando, só o clique e o contador de batidas
+          if(k === COUNT_IN_BEATS){ metronomeVisual.textContent = ''; metronomeVisual.classList.remove('beat', 'countin'); }
           statusText.textContent = 'Siga o ritmo!';
           beatIndexLabel.textContent = String(k - COUNT_IN_BEATS + 1);
-          pulseVisual(false, '');
         }
       }
       run.raf = requestAnimationFrame(loop);

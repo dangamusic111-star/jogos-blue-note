@@ -530,9 +530,7 @@
       <p class="hint-text" id="hintText">&nbsp;</p>
 
       <div class="action-row">
-        <button type="button" class="act-btn secondary" id="listenBtn">&#9654; Ouvir</button>
-        <button type="button" class="act-btn" id="singBtn" disabled>&#127908; Cantar</button>
-        <button type="button" class="act-btn" id="doneBtn" hidden>&#10003; Terminei</button>
+        <button type="button" class="act-btn secondary" id="listenBtn">&#8635; Ouvir de novo</button>
       </div>
 
       <div class="mic-box" id="micBox">
@@ -613,15 +611,17 @@
 
   // sorteio de verdade: cada pergunta é sorteada na hora. (Uma "sacola" que esgota todas as opções antes de repetir
   // vira A-B-A-B quando só há duas opções, e o aluno acerta pelo padrão, não de ouvido.)
-  // Repetir a mesma resposta é normal e permitido. As únicas travas são de segurança: no máximo 4 iguais seguidas
-  // e, nas últimas 12, nenhuma opção passa de 9. (Uma trava de "no máximo 2 seguidas" cria outro padrão: AA BB AA BB.)
+  // Repetir a mesma resposta é permitido, mas no máximo 2 vezes seguidas (pedido do professor: 3 iguais em fila não é legal).
+  // E, nas últimas 12, nenhuma opção passa de 9. Fora isso é sorteio puro.
   function createKeyPicker(keys){
     const hist = [];
     return {
       next(){
         let pool = keys.slice();
         const n = hist.length;
-        if(pool.length > 1 && n >= 4 && hist[n - 1] === hist[n - 2] && hist[n - 2] === hist[n - 3] && hist[n - 3] === hist[n - 4]) pool = pool.filter(k => k !== hist[n - 1]);
+        // com só 2 opções a repetição é permitida (até 3 seguidas); com mais opções, no máximo 2 seguidas
+        const maxRun = keys.length === 2 ? 3 : 2;
+        if(pool.length > 1 && n >= maxRun && hist.slice(-maxRun).every(x => x === hist[n - 1])) pool = pool.filter(k => k !== hist[n - 1]);
         if(hist.length >= 12){
           const recent = hist.slice(-12);
           const crowded = pool.filter(k => recent.filter(x => x === k).length >= 9);
@@ -734,8 +734,6 @@
   const taskText = document.getElementById('taskText');
   const hintText = document.getElementById('hintText');
   const listenBtn = document.getElementById('listenBtn');
-  const singBtn = document.getElementById('singBtn');
-  const doneBtn = document.getElementById('doneBtn');
   const micFill = document.getElementById('micFill');
   const liveNote = document.getElementById('liveNote');
   const micHint = document.getElementById('micHint');
@@ -833,7 +831,27 @@
     }).catch(()=>{ pianoBuffers = null; });
     return pianoReady;
   }
-  function pianoNote(midi, durMs, gainPeak, delayMs){
+  // reforço de volume do piano (celular tem pouco volume): cerca de +10 dB, com limitador suave para não distorcer.
+  // Linear até 0,6 e depois arredonda, sem passar de ~0,98. O som de acerto não passa por aqui.
+  const PIANO_BOOST = 3.2;
+  let loudBus = null;
+  function pianoOutput(ctx){
+    if(loudBus) return loudBus;
+    const n = 4096, R = 8, curve = new Float32Array(n);
+    for(let i = 0; i < n; i++){
+      const x = (i / (n - 1) * 2 - 1) * R, a = Math.abs(x);
+      curve[i] = Math.sign(x) * (a <= 0.6 ? a : 0.6 + 0.38 * Math.tanh((a - 0.6) / 0.38));
+    }
+    const gain = ctx.createGain();
+    gain.gain.value = PIANO_BOOST / R;
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = curve;
+    gain.connect(shaper);
+    shaper.connect(ctx.destination);
+    loudBus = gain;
+    return loudBus;
+  }
+  function pianoNote(midi, durMs, gainPeak, delayMs, direct){
     const ctx = ensureAudioCtx();
     const keys = Object.keys(pianoBuffers).map(Number);
     let best = keys[0];
@@ -849,17 +867,17 @@
     g.gain.setValueAtTime(peak, start);
     g.gain.setValueAtTime(peak, end);
     g.gain.linearRampToValueAtTime(0.0001, end + 0.22);
-    src.connect(g).connect(ctx.destination);
+    src.connect(g).connect(direct ? ctx.destination : pianoOutput(ctx));
     src.start(start);
     src.stop(end + 0.3);
   }
   // usa o piano; se o navegador não conseguir decodificar as amostras, cai para um som sintético
-  function tone(midi, durMs, gainPeak, delayMs){
-    if(pianoBuffers) pianoNote(midi, durMs, gainPeak, delayMs);
+  function tone(midi, durMs, gainPeak, delayMs, direct){
+    if(pianoBuffers) pianoNote(midi, durMs, gainPeak, delayMs, direct);
     else synthTone(midi, durMs, gainPeak, delayMs);
   }
   function playCorrectSound(){
-    tone(79, 220, 0.16, 0); tone(84, 320, 0.14, 110);
+    tone(79, 220, 0.16, 0, true); tone(84, 320, 0.14, 110, true);   // acerto: volume de sempre
   }
 
   function playWrongSound(){
@@ -1029,6 +1047,9 @@
 
   const foldSemi = d => d - 12 * Math.round(d / 12);   // a nota vale em qualquer oitava (vozes graves e agudas)
 
+  // margens aceitas (a voz oscila): 70 cents em cada nota e 60 cents no tamanho de cada intervalo (100 cents = 1 semitom)
+  const TOL_NOTE = 0.7, TOL_INT = 0.6;
+
   // Casa as notas cantadas com as esperadas (alinhamento por programação dinâmica: aguenta nota faltando ou a mais)
   function evaluateSinging(expected, notes){
     const E = expected.length, S = notes.length, GAP = 0.9;
@@ -1061,10 +1082,22 @@
     });
     const extras = [];
     for(let k = 0; k < S; k++) if(!used.has(k)) extras.push(k);
-    const correct = rows.filter(r => r.err !== null && Math.abs(r.err) <= 0.5).length;
-    const great = rows.filter(r => r.err !== null && Math.abs(r.err) <= 0.2).length;
+    const correct = rows.filter(r => r.err !== null && Math.abs(r.err) <= TOL_NOTE).length;
+    const great = rows.filter(r => r.err !== null && Math.abs(r.err) <= 0.3).length;
     const pct = Math.max(0, Math.round(100 * (correct - 0.5 * extras.length) / E));
-    return { rows, extras, correct, great, pct };
+    // intervalos: a distância entre notas vizinhas cantadas, contra a pedida (vale em qualquer oitava)
+    const ints = [];
+    for(let k = 1; k < E; k++){
+      const a = sungFor[k - 1], b = sungFor[k];
+      if(a < 0 || b < 0){ ints.push(null); continue; }
+      const want = expected[k] - expected[k - 1];
+      const e = foldSemi((notes[b].m - notes[a].m) - want);
+      ints.push({ k, want, got: want + e, err: e, ok: Math.abs(e) <= TOL_INT });
+    }
+    const intBad = ints.filter(x => x && !x.ok).length;
+    const passNotes = (correct - 0.5 * extras.length) >= 0.75 * E - 1e-9;
+    const pass = passNotes && intBad <= (E >= 4 ? 1 : 0);
+    return { rows, extras, correct, great, pct, ints, intBad, pass };
   }
 
   // ================= microfone =================
@@ -1130,6 +1163,29 @@
     return midiOf(r.f0);
   }
 
+  // ---- acompanha a voz ao vivo: assim que as notas pedidas foram cantadas, já avalia (sem botão "Terminei") ----
+  let live = { segs: 0, cur: null, doneAt: 0 };
+  function liveMedian(a){ const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; }
+  function liveClose(){ if(live.cur && live.cur.n >= 5) live.segs++; live.cur = null; }
+  function liveTrack(m){
+    const c = live.cur;
+    if(c && Math.abs(m - c.ref) <= 0.75){ c.n++; c.ms.push(m); c.ref = liveMedian(c.ms.slice(-7)); c.dev = 0; return; }
+    if(c){ c.dev++; if(c.dev < 3) return; liveClose(); }
+    live.cur = { ms: [m], n: 1, ref: m, dev: 0 };
+  }
+  // quantas notas DIFERENTES em fila foram pedidas (a mesma nota repetida seguida conta uma vez)
+  function liveTarget(){
+    let n = 1;
+    for(let k = 1; k < task.expected.length; k++) if(Math.abs(foldSemi(task.expected[k] - task.expected[k - 1])) > 0.5) n++;
+    return n;
+  }
+  function liveCheck(now){
+    if(live.doneAt) return;
+    // a última nota só vale depois de segurada por uns 0,4 s
+    const total = live.segs + (live.cur && live.cur.n >= 8 ? 1 : 0);
+    if(total >= liveTarget()) live.doneAt = now;
+  }
+
   function micLoop(){
     micRaf = requestAnimationFrame(micLoop);
     micLevel *= 0.88;
@@ -1145,13 +1201,16 @@
         const nl = noteLabel(m);
         liveNote.innerHTML = `${nl.name}<small>${nl.cents > 0 ? '+' : ''}${nl.cents}¢</small>`;
         lastVoicedAt = now; voicedHits++;
-      } else if(now - lastVoicedAt > 400){
-        liveNote.innerHTML = '&nbsp;';
+        liveTrack(m);
+        liveCheck(now);
+      } else {
+        if(now - lastVoicedAt > 300) liveClose();
+        if(now - lastVoicedAt > 400) liveNote.innerHTML = '&nbsp;';
       }
     }
     // termina sozinho: ficou em silêncio depois de cantar, ninguém cantou, ou passou do limite
     const maxMs = Math.min(70000, 20000 + task.expected.length * 1800);
-    if((voicedHits > 8 && now - lastVoicedAt > 2200 && elapsed > 1500) || (voicedHits <= 8 && elapsed > 9000) || elapsed > maxMs) stopRecording();
+    if((live.doneAt && now - live.doneAt > 180) || (voicedHits > 8 && now - lastVoicedAt > 2200 && elapsed > 1500) || (voicedHits <= 8 && elapsed > 9000) || elapsed > maxMs) stopRecording();
   }
 
   // ================= jogo =================
@@ -1197,10 +1256,7 @@
   });
 
   function setIdleControls(){
-    listenBtn.disabled = playing || recording;
-    singBtn.disabled = playing || recording || !task.refHeard;
-    singBtn.hidden = recording;
-    doneBtn.hidden = !recording;
+    listenBtn.disabled = playing;
   }
 
   function showQuestion(){
@@ -1214,8 +1270,10 @@
     feedback.textContent = '';
     feedback.className = 'feedback';
     liveNote.innerHTML = '&nbsp;';
-    listenBtn.innerHTML = '&#9654; ' + (task.listenLabel || 'Ouvir');
+    listenBtn.innerHTML = '&#8635; Ouvir de novo';
     hintText.textContent = 'Ouça a referência.';
+    singResult.style.removeProperty('color');
+    retryBtn.hidden = false; answerBtn.hidden = false;
     updateTopbar();
     setIdleControls();
     timers.push(setTimeout(playRef, 450));
@@ -1241,14 +1299,19 @@
     });
   }
 
+  // ouviu a referência: a gravação começa sozinha, sem botão de "cantar"
   function playRef(){
+    if(playing) return;
+    stopRecording(true);
+    singResult.hidden = true;
     hintText.textContent = 'Ouça...';
     playEventsThen(task.refEvents, ()=>{
       task.refHeard = true;
-      hintText.textContent = 'Quando estiver pronto, aperte "Cantar" e cante.';
+      hintText.textContent = 'Pode cantar!';
+      timers.push(setTimeout(startRecording, 350));
     });
   }
-  listenBtn.addEventListener('click', playRef);
+  listenBtn.addEventListener('click', ()=>{ clearTimers(); playRef(); });
   answerBtn.addEventListener('click', ()=>{ playEventsThen(task.answerEvents); });
 
   // ---- gravação ----
@@ -1264,12 +1327,11 @@
     voicedHits = 0;
     frameCount = 0;
     liveNote.innerHTML = '&nbsp;';
-    hintText.textContent = 'Cante agora! Aperte "Terminei" quando acabar (ou fique em silêncio).';
+    live = { segs: 0, cur: null, doneAt: 0 };
+    hintText.textContent = 'Pode cantar! Eu escuto e corrijo sozinho, assim que você terminar.';
     setIdleControls();
   }
-  singBtn.addEventListener('click', startRecording);
-  retryBtn.addEventListener('click', ()=>{ singResult.hidden = true; hintText.textContent = 'Aperte "Cantar" e tente de novo.'; });
-  doneBtn.addEventListener('click', ()=> stopRecording());
+  retryBtn.addEventListener('click', ()=>{ clearTimers(); playRef(); });
 
   function stopRecording(cancel){
     if(!recording) return;
@@ -1291,16 +1353,37 @@
   // ---- resultado ----
   function centsText(err){ const c = Math.round(err * 100); return (c > 0 ? '+' : '') + c + '¢'; }
 
+  function fmtSemis(x){
+    const v = Math.round(Math.abs(x) * 10) / 10;
+    return String(v).replace('.', ',') + (v === 1 ? ' semitom' : ' semitons');
+  }
+
   function finishAttempt(an){
     const ev = evaluateSinging(task.expected, an.notes);
     const E = task.expected.length;
-    const pass = ev.pct >= 75;
+    const pass = ev.pass;
     attempts++;
     singResult.hidden = false;
-    srScore.textContent = ev.pct + '%';
+    srScore.textContent = pass ? '✔ Acertou!' : '✘ Ainda não';
+    srScore.style.color = pass ? 'var(--success)' : 'var(--felt)';
     const noSound = an.notes.length === 0;
-    srMsg.textContent = noSound ? 'Não ouvi nenhuma nota. Confira o microfone e cante um pouco mais forte.'
-      : `${ev.correct} de ${E} notas afinadas${ev.extras.length ? ` · ${ev.extras.length} nota${ev.extras.length === 1 ? '' : 's'} a mais` : ''}`;
+    // resposta objetiva: diz o que passou da margem e quanto
+    let msg;
+    if(noSound){ msg = 'Não ouvi nenhuma nota. Confira o microfone e cante um pouco mais forte.'; }
+    else if(pass){ msg = E === 2 ? 'As duas notas e o intervalo estão dentro da margem.' : 'As notas estão dentro da margem.'; }
+    else {
+      const parts = [];
+      ev.rows.forEach(r=>{
+        if(r.err === null) parts.push(`${r.ei + 1}ª nota (${task.names[r.ei]}): não cantou`);
+        else if(Math.abs(r.err) > TOL_NOTE) parts.push(`${r.ei + 1}ª nota (${task.names[r.ei]}): ${Math.round(Math.abs(r.err) * 100)}¢ ${r.err > 0 ? 'acima' : 'abaixo'}`);
+      });
+      ev.ints.forEach(x=>{
+        if(x && !x.ok) parts.push(`intervalo ${x.k} → ${x.k + 1}: você cantou ${fmtSemis(x.got)}, o certo são ${fmtSemis(x.want)}`);
+      });
+      if(ev.extras.length) parts.push(`${ev.extras.length} nota${ev.extras.length === 1 ? '' : 's'} a mais`);
+      msg = parts.slice(0, 3).join(' · ') || 'Algumas notas ficaram fora da margem.';
+    }
+    srMsg.textContent = msg;
     srNotes.innerHTML = '';
     ev.rows.forEach(r=>{
       const chip = document.createElement('div');
@@ -1309,7 +1392,7 @@
       else {
         const nl = noteLabel(an.notes[r.sj].m);
         const a = Math.abs(r.err);
-        cls = a <= 0.2 ? 'great' : a <= 0.5 ? 'ok' : 'bad';
+        cls = a <= 0.3 ? 'great' : a <= TOL_NOTE ? 'ok' : 'bad';
         line = `${nl.name} ${centsText(r.err)}`;
       }
       chip.className = 'sr-chip ' + cls;
@@ -1325,16 +1408,19 @@
     // todas as notas deslocadas do mesmo jeito: os intervalos estão certos, só a altura geral está fora
     const errs = ev.rows.filter(r => r.err !== null).map(r => r.err);
     srTip.textContent = '';
-    if(errs.length >= 3){
+    if(errs.length >= 2){
       const sorted = errs.slice().sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
       const spread = Math.max(...errs.map(e => Math.abs(e - med)));
-      if(Math.abs(med) >= 0.25 && spread <= 0.35){
-        srTip.textContent = `Dica: seus intervalos estão certos, mas você cantou tudo cerca de ${Math.abs(Math.round(med * 100))}¢ mais ${med > 0 ? 'agudo' : 'grave'}. Ouça a nota de referência e firme a primeira nota.`;
+      if(!pass && Math.abs(med) >= 0.25 && spread <= 0.35){
+        srTip.textContent = `Dica: o intervalo está certo, mas você cantou tudo cerca de ${Math.abs(Math.round(med * 100))}¢ mais ${med > 0 ? 'agudo' : 'grave'}. Firme a 1ª nota na referência.`;
       }
     }
+    if(!srTip.textContent) srTip.textContent = `Margem aceita: até ${Math.round(TOL_NOTE * 100)}¢ em cada nota e ${Math.round(TOL_INT * 100)}¢ no intervalo (100¢ = 1 semitom).`;
     feedback.className = 'feedback ' + (pass ? 'ok' : 'bad');
-    feedback.innerHTML = (pass ? 'Muito bem! ' : 'Quase lá. ') + task.explain;
-    hintText.textContent = pass ? 'Pode seguir para a próxima.' : 'Ouça a resposta e tente de novo, ou siga em frente.';
+    feedback.innerHTML = (pass ? '' : 'O certo era: ') + task.explain;
+    hintText.textContent = pass ? 'Muito bem! Já vem a próxima.' : 'Ouça a resposta; depois tente de novo ou siga em frente.';
+    retryBtn.hidden = pass;
+    answerBtn.hidden = pass;
 
     if(attempts === 1){
       if(pass){
@@ -1350,6 +1436,9 @@
     if(pass) playCorrectSound(); else playWrongSound();
     nextBtn.textContent = questionIndex >= perPhase() ? 'Finalizar fase' : 'Próxima';
     singResult.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    // acertou: segue sozinho; errou: já toca a resposta
+    if(pass) timers.push(setTimeout(()=>{ if(!gameScreen.hidden && !singResult.hidden) nextBtn.click(); }, 3200));
+    else timers.push(setTimeout(()=>{ if(!gameScreen.hidden) playEventsThen(task.answerEvents); }, 900));
   }
 
   nextBtn.addEventListener('click', ()=>{

@@ -691,11 +691,13 @@
   function buildRound(){
     const count = 4; // sempre 4 notas por rodada
     const notesIdx = [];
+    // sorteio de verdade, mas a mesma nota nunca vem mais de 2 vezes seguidas (e a 1ª nota nunca repete a última da rodada anterior)
     for(let i = 0; i < count; i++){
-      notesIdx.push(Math.floor(Math.random() * 7));
-    }
-    if(lastNoteOfPreviousRound !== null && notesIdx[0] === lastNoteOfPreviousRound){
-      notesIdx[0] = (notesIdx[0] + 1 + Math.floor(Math.random() * 6)) % 7;
+      let v = Math.floor(Math.random() * 7);
+      const a = i >= 1 ? notesIdx[i - 1] : lastNoteOfPreviousRound;
+      const b = i >= 2 ? notesIdx[i - 2] : null;
+      while((i === 0 && v === a) || (i >= 2 && v === a && v === b)) v = Math.floor(Math.random() * 7);
+      notesIdx.push(v);
     }
     lastNoteOfPreviousRound = notesIdx[notesIdx.length - 1];
     return { notesIdx };

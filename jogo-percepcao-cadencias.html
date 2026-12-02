@@ -577,15 +577,17 @@
 
   // sorteio de verdade: cada pergunta é sorteada na hora. (Uma "sacola" que esgota todas as opções antes de repetir
   // vira A-B-A-B quando só há duas opções, e o aluno acerta pelo padrão, não de ouvido.)
-  // Repetir a mesma resposta é normal e permitido. As únicas travas são de segurança: no máximo 4 iguais seguidas
-  // e, nas últimas 12, nenhuma opção passa de 9. (Uma trava de "no máximo 2 seguidas" cria outro padrão: AA BB AA BB.)
+  // Repetir a mesma resposta é permitido, mas no máximo 2 vezes seguidas (pedido do professor: 3 iguais em fila não é legal).
+  // E, nas últimas 12, nenhuma opção passa de 9. Fora isso é sorteio puro.
   function createKeyPicker(keys){
     const hist = [];
     return {
       next(){
         let pool = keys.slice();
         const n = hist.length;
-        if(pool.length > 1 && n >= 4 && hist[n - 1] === hist[n - 2] && hist[n - 2] === hist[n - 3] && hist[n - 3] === hist[n - 4]) pool = pool.filter(k => k !== hist[n - 1]);
+        // com só 2 opções a repetição é permitida (até 3 seguidas); com mais opções, no máximo 2 seguidas
+        const maxRun = keys.length === 2 ? 3 : 2;
+        if(pool.length > 1 && n >= maxRun && hist.slice(-maxRun).every(x => x === hist[n - 1])) pool = pool.filter(k => k !== hist[n - 1]);
         if(hist.length >= 12){
           const recent = hist.slice(-12);
           const crowded = pool.filter(k => recent.filter(x => x === k).length >= 9);
@@ -797,7 +799,27 @@
     }).catch(()=>{ pianoBuffers = null; });
     return pianoReady;
   }
-  function pianoNote(midi, durMs, gainPeak, delayMs){
+  // reforço de volume do piano (celular tem pouco volume): cerca de +10 dB, com limitador suave para não distorcer.
+  // Linear até 0,6 e depois arredonda, sem passar de ~0,98. O som de acerto não passa por aqui.
+  const PIANO_BOOST = 3.2;
+  let loudBus = null;
+  function pianoOutput(ctx){
+    if(loudBus) return loudBus;
+    const n = 4096, R = 8, curve = new Float32Array(n);
+    for(let i = 0; i < n; i++){
+      const x = (i / (n - 1) * 2 - 1) * R, a = Math.abs(x);
+      curve[i] = Math.sign(x) * (a <= 0.6 ? a : 0.6 + 0.38 * Math.tanh((a - 0.6) / 0.38));
+    }
+    const gain = ctx.createGain();
+    gain.gain.value = PIANO_BOOST / R;
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = curve;
+    gain.connect(shaper);
+    shaper.connect(ctx.destination);
+    loudBus = gain;
+    return loudBus;
+  }
+  function pianoNote(midi, durMs, gainPeak, delayMs, direct){
     const ctx = ensureAudioCtx();
     const keys = Object.keys(pianoBuffers).map(Number);
     let best = keys[0];
@@ -813,17 +835,17 @@
     g.gain.setValueAtTime(peak, start);
     g.gain.setValueAtTime(peak, end);
     g.gain.linearRampToValueAtTime(0.0001, end + 0.22);
-    src.connect(g).connect(ctx.destination);
+    src.connect(g).connect(direct ? ctx.destination : pianoOutput(ctx));
     src.start(start);
     src.stop(end + 0.3);
   }
   // usa o piano; se o navegador não conseguir decodificar as amostras, cai para um som sintético
-  function tone(midi, durMs, gainPeak, delayMs){
-    if(pianoBuffers) pianoNote(midi, durMs, gainPeak, delayMs);
+  function tone(midi, durMs, gainPeak, delayMs, direct){
+    if(pianoBuffers) pianoNote(midi, durMs, gainPeak, delayMs, direct);
     else synthTone(midi, durMs, gainPeak, delayMs);
   }
   function playCorrectSound(){
-    tone(79, 220, 0.16, 0); tone(84, 320, 0.14, 110);
+    tone(79, 220, 0.16, 0, true); tone(84, 320, 0.14, 110, true);   // acerto: volume de sempre
   }
 
   function playWrongSound(){
